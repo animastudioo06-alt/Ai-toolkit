@@ -1,0 +1,122 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Student Toolkit</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;800&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#f1edff;--card:#fff;--ink:#1c1340;--mute:#675e8c;--line:#ddd5f7;--a:#6d3df5}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#100a26;--card:#1b1338;--ink:#f3efff;--mute:#aca2d4;--line:#35285f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Figtree,system-ui,sans-serif}
+.app{display:grid;grid-template-columns:250px 1fr;min-height:100vh}
+aside{background:linear-gradient(170deg,#2a1070,#140835);color:#fff;padding:24px 16px}
+aside h1{font:800 1.3rem/1.3 Unbounded,sans-serif;margin:0 0 24px}
+nav button{display:block;width:100%;text-align:left;margin:6px 0;background:none;border:0;color:#cfc4ff;padding:12px 14px;border-radius:14px}
+nav button.on{background:var(--a);color:#fff}
+#aibox{margin-top:28px;font-size:.9rem}#aibox input{margin:8px 0}#aibox a{color:#ffd86b}
+main{padding:28px;max-width:940px;width:100%}
+.hero{background:var(--a);color:#fff;border-radius:28px;padding:26px 28px;margin-bottom:18px}
+h2{font:800 clamp(1.5rem,4vw,2.3rem)/1.2 Unbounded,sans-serif;margin:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-bottom:14px;overflow-wrap:anywhere}
+input,textarea,select,button{font:inherit;border-radius:12px;border:1.5px solid var(--line);padding:10px 14px;background:var(--card);color:var(--ink)}
+input,textarea{width:100%}textarea{min-height:150px}button{cursor:pointer;font-weight:700}
+button.go{background:var(--a);border-color:var(--a);color:#fff}button:disabled{opacity:.5}:focus-visible{outline:3px solid #ffb020}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}.row>input,.row>select{flex:1;width:auto;min-width:150px}
+.out{white-space:pre-wrap}.out:empty{display:none}.mute{color:var(--mute)}
+progress{width:100%;accent-color:var(--a)}
+label.opt{display:block;border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;margin:6px 0;cursor:pointer}
+label.right{background:#1f9d5b;color:#fff}label.wrong{background:#d23b55;color:#fff}
+#status{position:fixed;right:16px;bottom:16px;background:#140835;color:#fff;border-radius:12px;padding:10px 16px;max-width:80vw}#status:empty{display:none}
+@media(max-width:720px){.app{display:block}main{padding:14px}nav button{display:inline-block;width:auto}}
+</style></head><body><div class="app">
+<aside><h1>AI Student Toolkit</h1><nav id="nav"></nav><div id="aibox"></div></aside><main id="main"></main></div><div id="status" role="status"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch{return[]}};
+const db={subjects:load('subjects'),notes:load('notes'),plan:load('plan')};
+const save=()=>{try{for(const k in db)localStorage.setItem(k,JSON.stringify(db[k]))}catch{say('Could not save in this browser.')}};
+let timer;const say=t=>{$('status').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('status').textContent='',6000)};
+const day=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function download(name,data,type='text/plain'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+
+/* Real AI: the answer appears as it is generated */
+async function ai(prompt,out){
+  if(out)out.textContent='Thinking…';
+  try{
+    const r=await fetch('/api/ai',{method:'POST',body:JSON.stringify({prompt})});
+    if(!r.ok)throw Error((await r.json()).error);
+    const reader=r.body.getReader(),dec=new TextDecoder();let text='';
+    for(;;){const{done,value}=await reader.read();if(done)break;text+=dec.decode(value,{stream:true});if(out)out.textContent=text.replace(/\*\*/g,'')}
+    if(!text)throw Error('The AI returned an empty answer. Try again.');
+    return text;
+  }catch(e){const m=e instanceof TypeError?'Cannot reach the app server. Run npm start and open http://localhost:3000':e.message;if(out)out.textContent=m;say(m);return null}
+}
+async function busy(btn,fn){btn.disabled=true;try{await fn()}finally{btn.disabled=false}}
+
+/* Connect AI */
+async function status(){let ready=false,server=true;try{ready=(await(await fetch('/api/status')).json()).ready}catch{server=false}
+  $('aibox').innerHTML=!server?'AI is off. Start the app with npm start.':ready?'● AI connected <button onclick="keyForm()">Change key</button>':'';
+  if(server&&!ready)keyForm()}
+function keyForm(){$('aibox').innerHTML='Connect real AI<input id="key" type="password" placeholder="Paste Gemini API key"><button class="go" onclick="busy(this,connect)">Connect</button><p><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></p>'}
+async function connect(){const r=await fetch('/api/key',{method:'POST',body:JSON.stringify({key:$('key').value})});const d=await r.json();if(!r.ok)return say(d.error);say('AI connected.');status()}
+
+/* Planner */
+const planner=()=>`<div class="card"><div class="row"><input id="sname" placeholder="Subject"><input id="sdate" type="date" aria-label="Exam date"><select id="slevel" aria-label="Difficulty"><option value="">Difficulty</option><option value="1">Easy</option><option value="2">Medium</option><option value="3">Hard</option></select></div><input id="topics" placeholder="Topics or syllabus (optional, used by AI)"><div class="row"><button onclick="addSubject()">Add subject</button></div>
+${db.subjects.map((s,i)=>`<div>📘 ${esc(s.name)}, exam ${esc(s.exam)} <button onclick="db.subjects.splice(${i},1);save();show()">Remove</button></div>`).join('')||'<p class="mute">Add your first subject.</p>'}</div>
+<div class="card"><div class="row"><input id="hours" type="number" min="0.5" max="16" step="0.5" placeholder="Study hours per day"><button class="go" onclick="makePlan()">Make schedule</button><button onclick="busy(this,coach)">Get AI study strategy</button></div><div class="out" id="out"></div></div>
+${db.plan.length?`<div class="card">${db.plan.filter(p=>p.done).length} of ${db.plan.length} days done<progress max="${db.plan.length}" value="${db.plan.filter(p=>p.done).length}"></progress></div>`:''}
+${db.plan.map((p,i)=>`<div class="card"><label><input type="checkbox" style="width:auto" ${p.done?'checked':''} onchange="db.plan[${i}].done=this.checked;save();show()"> <b>${p.date}</b></label><br>${p.tasks.map(esc).join('<br>')}</div>`).join('')}`;
+function addSubject(){const name=$('sname').value.trim(),exam=$('sdate').value,level=+$('slevel').value;if(!name||!level||exam<=day(new Date()))return say('Enter a subject, a future exam date and a difficulty.');db.subjects.push({name,exam,level,topics:$('topics').value.trim()});save();show()}
+function makePlan(){const hours=+$('hours').value;if(!db.subjects.length||!(hours>0&&hours<=16))return say('Add a subject and enter your study hours (up to 16).');
+  db.plan=[];const d=new Date();
+  for(let i=0;i<90;i++,d.setDate(d.getDate()+1)){const date=day(d),live=db.subjects.filter(s=>s.exam>date);if(!live.length)break;
+    const w=live.map(s=>s.level/Math.sqrt(Math.max(1,(new Date(s.exam)-new Date(date))/864e5))),sum=w.reduce((a,b)=>a+b);
+    db.plan.push({date,done:false,tasks:live.map((s,j)=>`${s.name}: ${Math.round(hours*60*w[j]/sum)} min`)})}
+  save();show()}
+async function coach(){if(!db.subjects.length)return say('Add a subject first.');await ai(`Today is ${day(new Date())}. I study ${$('hours').value||'an unspecified number of'} hours a day. My subjects: ${JSON.stringify(db.subjects)} (level 3 is hardest). Give a short, practical study strategy with topic order and revision days. Plain text.`,$('out'))}
+
+/* Notes */
+let editing=null;
+const notes=()=>{const n=db.notes.find(x=>x.id===editing)||{};return `<div class="card"><div class="row"><input id="title" placeholder="Title or topic" value="${esc(n.title||'')}"><input id="tag" placeholder="Tag" value="${esc(n.tag||'')}"></div><textarea id="body" placeholder="Write a note, or enter a title and let AI write it">${esc(n.body||'')}</textarea><div class="row"><button class="go" onclick="saveNote()">Save note</button><button onclick="busy(this,writeNote)">Write with AI</button></div><div class="out" id="draft"></div></div><div class="card"><input id="find" placeholder="Search notes" oninput="listNotes()"></div><div id="list"></div>`};
+function listNotes(){const q=$('find').value.toLowerCase();$('list').innerHTML=db.notes.filter(n=>(n.title+n.tag+n.body).toLowerCase().includes(q)).map(n=>`<div class="card"><b>${esc(n.title)}</b> <span class="mute">${esc(n.tag)}</span><div>${esc(n.body.slice(0,200))}</div><div class="row">${[['edit','Edit'],['sum','Summarize'],['exp','Explain simply'],['quiz','Make quiz'],['dl','Download'],['del','Delete']].map(([a,l])=>`<button onclick="act('${a}',${n.id})">${l}</button>`).join('')}</div><div class="out" id="o${n.id}"></div></div>`).join('')}
+async function writeNote(){const t=$('title').value.trim();if(!t)return say('Enter a topic in the title box.');if($('body').value.trim())return say('Clear the note box first so your text is not replaced.');const box=$('body');const x=await ai(`Write clear, concise study notes on: ${t}. Plain text with short headings and bullets.`,$('draft'));if(x){box.value=x.replace(/\*\*/g,'');$('draft')&&($('draft').textContent='')}}
+function saveNote(){const title=$('title').value.trim(),body=$('body').value.trim();if(!title||!body)return say('A note needs a title and text.');const n={id:editing||Date.now(),title,body,tag:$('tag').value.trim()},i=db.notes.findIndex(x=>x.id===n.id);i<0?db.notes.unshift(n):db.notes[i]=n;editing=null;save();show();say('Note saved.')}
+function act(a,id){const n=db.notes.find(x=>x.id===id);
+  if(a==='edit'){editing=id;show()}
+  if(a==='del'){db.notes=db.notes.filter(x=>x!==n);if(editing===id)editing=null;save();show()}
+  if(a==='quiz'){src=n.body;show('Quiz')}
+  if(a==='dl')download(n.title+'.txt',n.body);
+  if(a==='sum')ai('Summarize in short bullet points:\n\n'+n.body,$('o'+id));
+  if(a==='exp')ai('Explain simply with one example:\n\n'+n.body,$('o'+id))}
+
+/* Quiz */
+let src='',quiz=[];
+const quizView=()=>`<div class="card"><textarea id="src" oninput="src=this.value" placeholder="Enter a topic (e.g. SQL joins) or paste study material">${esc(src)}</textarea><div class="row"><select id="count"><option value="">Number of questions</option><option>5</option><option>10</option><option>15</option></select><select id="level"><option value="">Difficulty</option><option>easy</option><option>medium</option><option>hard</option></select><button class="go" onclick="busy(this,makeQuiz)">Generate quiz</button></div></div><div id="qs"></div>`;
+async function makeQuiz(){const n=$('count').value,l=$('level').value;if(!src.trim()||!n||!l)return say('Enter a topic, number of questions and difficulty.');const box=$('qs');box.textContent='AI is writing your questions…';
+  const r=await ai(`Create ${n} ${l} multiple choice questions about the topic or material below. Reply with only a JSON array of {"q":string,"o":[4 strings],"a":index of correct option (0-3),"why":short explanation}.\n\n${src}`);
+  if(!r){box.textContent='';return}
+  try{quiz=JSON.parse(r.slice(r.indexOf('['),r.lastIndexOf(']')+1));if(!quiz.length||!quiz.every(x=>x.q&&x.o.length===4&&x.a>=0&&x.a<4))throw 0}catch{box.textContent='The AI reply could not be read. Press Generate quiz again.';return}
+  drawQuiz()}
+function drawQuiz(){if(!quiz.length||!$('qs'))return;$('qs').innerHTML=quiz.map((x,i)=>`<div class="card"><b>${i+1}. ${esc(x.q)}</b>${x.o.map((o,j)=>`<label class="opt"><input type="radio" style="width:auto" name="q${i}"> ${esc(o)}</label>`).join('')}<div class="mute" id="w${i}"></div></div>`).join('')+'<div class="card"><button class="go" onclick="check()">Check answers</button> <b id="score"></b></div>'}
+function check(){let s=0;quiz.forEach((x,i)=>{document.getElementsByName('q'+i).forEach((el,j)=>{el.parentNode.className='opt'+(j==x.a?' right':el.checked?' wrong':'');if(el.checked&&j==x.a)s++});$('w'+i).textContent=x.why||''});$('score').textContent=`Score: ${s} of ${quiz.length}`}
+
+/* Documents */
+let doc='';
+const docs=()=>`<div class="card"><label>Open a PDF or text file<input type="file" accept=".pdf,.txt,.md,.csv" onchange="openDoc(this.files[0])"></label><textarea id="doc" oninput="doc=this.value;stats()" placeholder="Or paste text here">${esc(doc)}</textarea><div class="mute" id="stats"></div><div class="row"><button class="go" onclick="docAI('Summarize this document in short bullet points.')">Summarize</button><button onclick="docAI('List the key terms with one-line definitions.')">Key terms</button><button onclick="docAI('Rewrite this with correct grammar and clear wording.')">Fix grammar</button><button onclick="src=doc;show('Quiz')">Make quiz</button></div><div class="row"><input id="q" placeholder="Ask a question about this document"><button onclick="$('q').value.trim()?docAI($('q').value):say('Type a question.')">Ask</button></div><div class="out" id="out"></div></div>
+<div class="card"><label>Merge PDFs and JPG/PNG images into one PDF<input type="file" id="files" multiple accept=".pdf,.jpg,.jpeg,.png"></label><div class="row"><button onclick="busy(this,makePdf)">Create PDF</button></div></div>`;
+function stats(){const w=(doc.match(/\S+/g)||[]).length;if($('stats'))$('stats').textContent=`${w} words, about ${Math.ceil(w/200)} min to read`}
+async function openDoc(f){if(!f)return;try{if(/\.pdf$/i.test(f.name)){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';const p=await pdfjsLib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false}).promise;let t='';for(let i=1;i<=p.numPages;i++)t+=(await(await p.getPage(i)).getTextContent()).items.map(x=>x.str).join(' ')+'\n';if(!t.trim())return say('This PDF has no selectable text (it may be a scan).');doc=t}else doc=await f.text();$('doc').value=doc;stats()}catch{say('Could not read that file.')}}
+function docAI(task){if(!doc.trim())return say('Open a file or paste text first.');if(doc.length>100000)say('Long file: only the first part is sent to the AI.');ai(`${task}\n\nDocument:\n${doc.slice(0,100000)}`,$('out'))}
+async function makePdf(){const files=[...$('files').files];if(!files.length)return say('Choose files first.');
+  try{const out=await PDFLib.PDFDocument.create();for(const f of files){const b=await f.arrayBuffer();
+    if(/\.pdf$/i.test(f.name)){const s=await PDFLib.PDFDocument.load(b);(await out.copyPages(s,s.getPageIndices())).forEach(p=>out.addPage(p))}
+    else{const im=/\.png$/i.test(f.name)?await out.embedPng(b):await out.embedJpg(b);out.addPage([im.width,im.height]).drawImage(im,{x:0,y:0,width:im.width,height:im.height})}}
+    download('combined.pdf',await out.save(),'application/pdf');say('PDF created.')}catch{say('Could not create the PDF. A file may be locked or damaged.')}}
+
+const tabs={Planner:['🗓️ Study planner',planner,'#6d3df5'],Notes:['📝 Note organizer',notes,'#c22f78'],Quiz:['🧠 Quiz generator',quizView,'#b8520a'],Documents:['📄 Document tools',docs,'#0b7d74']};
+let tab='Planner';
+function show(t=tab){tab=t;const[title,view,color]=tabs[t];document.documentElement.style.setProperty('--a',color);
+  $('nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button class="${k===t?'on':''}" onclick="show('${k}')">${v[0]}</button>`).join('');
+  $('main').innerHTML=`<div class="hero"><h2>${title.slice(title.indexOf(' ')+1)}</h2></div>`+view();
+  if(t==='Notes')listNotes();if(t==='Quiz')drawQuiz();if(t==='Documents')stats()}
+show();status();
+</script></body></html>
